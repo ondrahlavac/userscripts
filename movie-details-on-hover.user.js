@@ -48,20 +48,32 @@ const options = {
 GM.getValue('tmdbApiKey', 'CAUTION_-_NO_API_KEY_PROVIDED')
   .then(tmdbApiKey => options.headers.Authorization = `Bearer ${tmdbApiKey}`)
 
-const searchTMDB = (queryString) => {
+const searchTMDB = (queryString, year) => {
+  const cacheKey = JSON.stringify([queryString, year])
+  if (tmdbLookupCache[cacheKey]) {
+    fillTemplate(tmdbLookupCache[cacheKey])
+    return
+  }
+
+  previewElement.innerHTML = ''
+  const row = activeRow
   let encodedQueryString = encodeURI(queryString)
   fetch(`https://api.themoviedb.org/3/search/multi?query=${encodedQueryString}&include_adult=true&language=en-US&page=1`, options)
     .then(response => response.json())
-    .then(response => saveTMDBData(queryString, response.results))
+    .then(response => saveTMDBData(cacheKey, response.results, year, row))
     .catch(err => console.error(err));
 }
 
-const saveTMDBData = (queryString, results) => {
+const saveTMDBData = (cacheKey, results, year, row) => {
   // TODO: clean up this function - it should only save - display should be elsewhere
   if (results.length > 0) {
-    tmdbLookupCache[queryString] = results[0]
-    fillTemplate(results[0])
-  } else {
+    const match = year && results.find(result =>
+      result.media_type === 'movie' && result.release_date?.startsWith(year + '-')
+    )
+    const selected = match || results[0]
+    tmdbLookupCache[cacheKey] = selected
+    if (row === activeRow) fillTemplate(selected)
+  } else if (row === activeRow) {
     previewElement.innerHTML = ''
     previewElement.style.display = 'none'
   }
@@ -86,9 +98,8 @@ const cleanupTvName = (rawName) => {
 }
 
 const cleanupMovieName = (rawName) => {
-  const movieRegEx = /^.*(?=\.[1|2]\d{3}\.)/ig
-  const match = rawName.match(movieRegEx)
-  return match ? match[0].replaceAll('.', ' ') : null
+  const match = rawName.match(/^(.+)\.([12]\d{3})\./)
+  return match ? { name: match[1].replaceAll('.', ' '), year: match[2] } : null
 }
 
 
@@ -102,20 +113,15 @@ const onMouseOver = (event) => {
       case 'tv':
         // try to get just the first part of the name, before SXX
         const tvName = cleanupTvName(rawTorrentName)
-        if (tmdbLookupCache[tvName]) {
-          fillTemplate(tmdbLookupCache[tvName])
-        } else {
-          searchTMDB(tvName)
-        }
+        searchTMDB(tvName)
         break
       case 'movie':
-        // try to get just the movie name before .YYYY.
-        const movieName = cleanupMovieName(rawTorrentName)
-        if (tmdbLookupCache[movieName]) {
-          fillTemplate(tmdbLookupCache[movieName])
-        } else {
-          searchTMDB(movieName)
+        const movie = cleanupMovieName(rawTorrentName)
+        if (!movie) {
+          previewElement.style.display = 'none'
+          return
         }
+        searchTMDB(movie.name, movie.year)
         break
       default:
         // not a supported category
@@ -179,7 +185,7 @@ const fillTemplate = (source) => {
       </div>
       <div style="flex: 1">
         <h2>
-          <span id="tmdb-name">${dataToFill.name}</span> - <span id="tmdb-year">${dataToFill.year.getFullYear()}</span>
+          <span id="tmdb-name">${dataToFill.name}</span> - <span id="tmdb-year">${dataToFill.year.getUTCFullYear()}</span>
         </h2>
         <p>${dataToFill.overview}</p>
       </div>
